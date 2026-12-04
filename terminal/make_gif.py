@@ -1,8 +1,13 @@
-"""Renders terminal.gif: a fake terminal session typed over a wallpaper.
+"""Renders terminaal.gif: my Tacit foot terminal, typed over a wallpaper.
 
     python make_gif.py [background image] [-o out.gif]
 
-Needs pillow and pyfiglet. Edit SCRIPT at the bottom to change what gets typed.
+Needs pillow and pyfiglet, plus the Tacit Mono and JetBrainsMono Nerd fonts.
+Edit script() near the bottom to change what gets typed.
+
+Everything copies Tacit's defaults: foot with Tacit Mono, pad 25, a thin beam cursor
+that does not blink, the see-through #171B1E ground with blur, and Tacit's Starship
+prompt (folder, then a bold `>` in colour 2; old prompts shrink to just `>`).
 """
 import argparse
 import random
@@ -12,24 +17,25 @@ import pyfiglet
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).parent
-FONT_DIR = Path("/usr/share/fonts/TTF")
-FONT = FONT_DIR / "JetBrainsMonoNerdFontMono-Regular.ttf"
-FONT_BOLD = FONT_DIR / "JetBrainsMonoNerdFontMono-Bold.ttf"
+FONT = Path("/usr/share/fonts/tacit/TacitMono[wght].ttf")
+ICON_FONT = Path("/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf")
 
-W, H = 840, 540
-RADIUS = 12
-TITLE_H = 34
-PAD_X, PAD_Y = 20, 14
+W, H = 840, 520
+RADIUS = 10
+PAD = 25
 FONT_SIZE = 15
-LINE_H = 20
+LINE_H = 21
 
+# the wallpaper colours matugen gives foot (~/.local/state/quickshell/.../terminal)
+GROUND = (23, 27, 30)        # #171B1E
+GROUND_ALPHA = 0.92
 COLORS = {
-    "fg": (236, 236, 236),
-    "out": (206, 206, 206),
-    "dim": (140, 140, 140),
-    "faint": (96, 96, 96),
-    "bold": (255, 255, 255),
+    "fg": (205, 219, 210),     # #CDDBD2
+    "dim": (122, 133, 128),
+    "teal": (98, 224, 199),    # colour 2, #62E0C7
+    "blue": (120, 179, 195),   # colour 4, #78B3C3
 }
+BOLD = {"teal", "blue"}
 PROFILE_URL = "github.com/Juan-Miguel-alvarado"
 
 random.seed(7)
@@ -45,43 +51,14 @@ def cover(img, w, h):
 
 
 def build_background(path):
-    """Wallpaper, darkened towards the left where the text lives."""
-    body_h = H - TITLE_H
-    wall = cover(Image.open(path).convert("RGB"), W, body_h)
-    wall = wall.filter(ImageFilter.GaussianBlur(0.6))
-
-    # horizontal shade: ~78% black on the left, ~25% on the right, plus a top vignette
-    shade = Image.new("L", (W, body_h))
-    px = shade.load()
-    for x in range(W):
-        t = x / (W - 1)
-        base = 205 - 185 * (t ** 1.3)
-        for y in range(body_h):
-            v = base + max(0, 40 - y) * 1.5
-            px[x, y] = int(min(235, v))
-    black = Image.new("RGB", (W, body_h), (6, 6, 8))
-    wall = Image.composite(black, wall, shade)
-
-    win = Image.new("RGB", (W, H), (22, 22, 24))
-    win.paste(wall, (0, TITLE_H))
-    return win
+    """Wallpaper blurred the way Hyprland blurs foot, under the see-through ground."""
+    wall = cover(Image.open(path).convert("RGB"), W, H).filter(ImageFilter.GaussianBlur(28))
+    return Image.blend(wall, Image.new("RGB", (W, H), GROUND), GROUND_ALPHA)
 
 
-def draw_chrome(win):
-    """Title bar, traffic lights and border. Drawn after quantizing the wallpaper so
-    the small colored dots keep their exact palette entries."""
-    d = ImageDraw.Draw(win)
-    d.rectangle((0, 0, W, TITLE_H - 1), fill=(30, 30, 32))
-    d.line((0, TITLE_H - 1, W, TITLE_H - 1), fill=(48, 48, 50))
-    for i, c in enumerate(TRAFFIC):
-        cx, cy = 22 + i * 20, TITLE_H // 2
-        d.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=c)
-    font = ImageFont.truetype(str(FONT_BOLD), 12)
-    title = "alva@arch: ~"
-    tw = d.textlength(title, font=font)
-    d.text(((W - tw) / 2, TITLE_H / 2), title, font=font, fill=(150, 150, 152), anchor="lm")
-    # 1px inner border
-    d.rounded_rectangle((0, 0, W - 1, H - 1), RADIUS, outline=(58, 58, 60))
+def draw_border(win):
+    """Hyprland's hairline around the window."""
+    ImageDraw.Draw(win).rounded_rectangle((0, 0, W - 1, H - 1), RADIUS, outline=(64, 72, 76))
     return win
 
 
@@ -97,195 +74,175 @@ class Term:
     def __init__(self, bg):
         self.bg = bg
         self.lines = [[]]          # each line: list of (text, style)
+        self.right = {}            # line index -> right-aligned (text, style), Starship's cmd_duration
+        self.took = None           # the last command's duration, shown on the next prompt
         self.frames = []           # (rgb image, duration ms)
         self.font = ImageFont.truetype(str(FONT), FONT_SIZE)
-        self.font_bold = ImageFont.truetype(str(FONT_BOLD), FONT_SIZE)
+        self.font.set_variation_by_name("Regular")
+        self.bold = ImageFont.truetype(str(FONT), FONT_SIZE)
+        self.bold.set_variation_by_name("Bold")
+        self.icons = ImageFont.truetype(str(ICON_FONT), FONT_SIZE)
         self.cw = self.font.getlength("M")
-        self.rows = (H - TITLE_H - 2 * PAD_Y) // LINE_H
+        self.rows = (H - 2 * PAD) // LINE_H
 
-    # -- state helpers
-    def _scroll(self):
-        while len(self.lines) > self.rows:
-            self.lines.pop(0)
-
-    def write(self, text, style="out"):
+    def write(self, text, style="fg"):
         self.lines[-1].append((text, style))
 
     def newline(self):
         self.lines.append([])
-        self._scroll()
+        while len(self.lines) > self.rows:
+            self.lines.pop(0)
+            self.right = {i - 1: v for i, v in self.right.items() if i > 0}
 
     def prompt(self):
-        self.write("alva", "bold")
-        self.write("@arch ", "dim")
+        if self.took:
+            self.right[len(self.lines) - 1] = (self.took, "dim")
+            self.took = None
         self.write("~ ", "fg")
-        self.write("❯ ", "bold")
+        self.write("> ", "teal")
 
-    # -- rendering
-    def render(self, cursor=True):
+    def render(self):
         img = self.bg.copy()
         d = ImageDraw.Draw(img)
-        y = TITLE_H + PAD_Y
+        y = PAD
         for i, line in enumerate(self.lines):
-            x = PAD_X
+            x = PAD
             for text, style in line:
-                f = self.font_bold if style == "bold" else self.font
-                d.text((x, y), text, font=f, fill=COLORS[style])
-                x += self.cw * len(text)
-            if cursor and i == len(self.lines) - 1:
-                d.rectangle((x + 1, y + 2, x + self.cw, y + LINE_H - 3), fill=COLORS["fg"])
+                for ch in text:
+                    f = self.icons if ord(ch) > 0xE000 else self.bold if style in BOLD else self.font
+                    d.text((x, y), ch, font=f, fill=COLORS[style])
+                    x += self.cw
+            if i in self.right:
+                text, style = self.right[i]
+                d.text((W - PAD - self.cw * len(text), y), text, font=self.font, fill=COLORS[style])
+            if i == len(self.lines) - 1:
+                # foot's beam cursor: thin, no blink
+                d.rectangle((x, y + 2, x + 1, y + LINE_H - 3), fill=COLORS["fg"])
             y += LINE_H
         return img
 
-    def snap(self, ms, cursor=True):
-        self.frames.append((self.render(cursor), ms))
+    def snap(self, ms):
+        self.frames.append((self.render(), ms))
 
     # -- actions
-    def idle(self, ms, blink=530):
-        # browsers stretch GIF delays under 20ms to 100ms, so fold remainders in
-        n = max(1, round(ms / blink))
-        for i in range(n):
-            self.snap(ms // n, cursor=i % 2 == 0)
-
-    def type(self, cmd):
+    def type(self, cmd, took=None):
         self.prompt()
-        self.idle(700)
+        self.snap(800)
         for ch in cmd:
-            self.write(ch, "fg")
-            # human rhythm: quick inside words, slower on spaces/punctuation
-            ms = random.choice([40, 50, 60, 70]) + (60 if ch in " -|./" else 0)
-            self.snap(ms)
-        self.idle(350, blink=350)
+            self.write(ch)
+            self.snap(random.choice([45, 55, 65, 80]) + (70 if ch in " -/." else 0))
+        self.snap(300)
+        # Starship's transient prompt: the finished line keeps only `>`, no duration
+        self.lines[-1] = [("> ", "teal"), (cmd, "fg")]
+        self.right.pop(len(self.lines) - 1, None)
+        self.took = took
         self.newline()
 
-    def out(self, *lines, ms=45):
+    def out(self, *lines, ms=40):
         """Each line is a str or a list of (text, style) spans."""
         for line in lines:
-            spans = [(line, "out")] if isinstance(line, str) else line
-            for text, style in spans:
+            for text, style in [(line, "fg")] if isinstance(line, str) else line:
                 self.write(text, style)
             self.newline()
-            self.snap(ms, cursor=False)
+            self.snap(ms)
+
+    def redo(self, text, ms):
+        """Rewrite the line just printed above the cursor, like git's \\r progress."""
+        self.lines[-2] = [(text, "fg")]
+        self.snap(ms)
 
     def clear(self):
         self.type("clear")
-        self.lines = [[]]
-        self.snap(120)
+        self.lines, self.right = [[]], {}
+        self.snap(150)
 
 
-# ---------------------------------------------------------------- content helpers
+# ---------------------------------------------------------------- what gets typed
 
-ARCH = [
-    "       /\\       ",
-    "      /  \\      ",
-    "     /\\   \\     ",
-    "    /      \\    ",
-    "   /   ,,   \\   ",
-    "  /   |  |  -\\  ",
-    " /_-''    ''-_\\ ",
-]
+def counter(t, label, n, steps, ms, extra=lambda pct: ""):
+    """One of git's progress lines, filling in place."""
+    t.out(f"{label}  0% (0/{n})", ms=60)
+    for pct in steps:
+        t.redo(f"{label}{pct:>3}% ({n * pct // 100}/{n}){extra(pct)}", random.choice(ms))
+    t.redo(f"{label}100% ({n}/{n}){extra(100)}, done.", 150)
 
 
-def fetch_lines():
-    info = [
-        [("alva", "bold"), ("@", "dim"), ("arch", "bold")],
-        [("─" * 30, "faint")],
-        [("os      ", "dim"), ("Arch Linux x86_64", "out")],
-        [("wm      ", "dim"), ("Hyprland (lua config)", "out")],
-        [("term    ", "dim"), ("kitty", "out")],
-        [("shell   ", "dim"), ("bash", "out")],
-        [("theme   ", "dim"), ("monochrome · matugen", "out")],
-        [("langs   ", "dim"), ("rust · typescript · python · dart", "out")],
-        [("", "out")],
-        [("        ", "out")] + [("███", s) for s in ("bold", "fg", "out", "dim", "faint")],
+def clone(t):
+    """git clone: the loading part."""
+    total = 1284
+    t.type(f"git clone https://{PROFILE_URL}/wisp", took="3s")
+    t.out("Cloning into 'wisp'...", ms=500)
+    t.out(f"remote: Enumerating objects: {total}, done.", ms=250)
+    counter(t, "remote: Counting objects: ", total, (9, 27, 48, 71, 93), [60, 80, 110])
+    counter(t, "remote: Compressing objects: ", 602, (12, 40, 66, 85), [60, 80, 110])
+    received = [3, 9, 14, 22, 31, 37, 45, 52, 61, 68, 74, 83, 90, 96]
+    counter(t, "Receiving objects: ", total, received, [50, 70, 90, 120],
+            extra=lambda pct: f", {4.71 * pct / 100:.2f} MiB | 6.32 MiB/s")
+    counter(t, "Resolving deltas: ", 731, (24, 61, 88), [70])
+
+
+def card():
+    art = pyfiglet.figlet_format("alva", font="small").rstrip("\n").split("\n")
+    return [[(l, "teal")] for l in art if l.strip()] + [
+        "",
+        [("frontend dev", "fg"), (" on arch + hyprland, in tacit", "dim")],
+        "react · tailwind · rust · supabase",
+        [("building ", "dim"), ("wisp", "fg"), (" and ", "dim"), ("why-cli", "fg")],
+        [(PROFILE_URL, "dim")],
     ]
-    logo = ARCH + [" " * 16] * (len(info) - len(ARCH))
-    return [[("  " + l, "bold")] + [("  ", "out")] + i for l, i in zip(logo, info)]
 
 
 def projects():
+    """eza's grid with folder icons (foot falls back to JetBrainsMono Nerd for them)."""
+    names = ["chess-analyzer", "chess-coach", "footballbot", "mono-favicons", "quizlive", "why-cli", "wisp"]
+    cells = [[(" ", "blue"), (f"{n:<17}", "blue")] for n in names]
+    return [sum(cells[:4], []), sum(cells[4:], [])]
+
+
+def readme():
     rows = [
-        ("wisp", "rust", "yazi-compatible file manager, 6-14x faster startup"),
-        ("why-cli", "rust", "git blame that answers why, not just who"),
-        ("footballbot", "python", "discord bot: crest trivia, live scores, standings"),
-        ("chess-coach", "ts", "chess.com + lichess stats for chess teachers"),
-        ("chess-analyzer", "ts", "in-browser stockfish analysis with move ratings"),
-        ("quizlive", "ts", "real-time quizzes · react + socket.io + prisma"),
-        ("mono-favicons", "js", "chromium ext: every favicon in black and white"),
+        ("wisp", "yazi-compatible file manager, 6-14x faster startup"),
+        ("why-cli", "git blame that answers why, not just who"),
+        ("footballbot", "discord bot: crest trivia, live scores"),
+        ("chess-coach", "chess.com + lichess stats for teachers"),
+        ("quizlive", "real-time quizzes, react + socket.io"),
     ]
-    out = []
-    for name, lang, desc in rows:
-        out.append([(f"{name + '/':<16}", "bold"), (f"{lang:<8}", "dim"), (desc, "out")])
-    return out
+    return [[(f"{name:<16}", "fg"), (desc, "dim")] for name, desc in rows]
 
-
-def banner():
-    art = pyfiglet.figlet_format("alva!", font="ansi_shadow").rstrip("\n").split("\n")
-    lines = []
-    for l in art:
-        if not l.strip():
-            continue
-        spans = []
-        for ch in l:
-            style = "bold" if ch == "█" else "faint"
-            if spans and spans[-1][1] == style:
-                spans[-1] = (spans[-1][0] + ch, style)
-            else:
-                spans.append((ch, style))
-        lines.append(spans)
-    return lines
-
-
-# ---------------------------------------------------------------- script
 
 def script(t):
-    t.idle(1100)
+    t.snap(500)
     t.type("whoami")
-    t.out(*banner(), ms=60)
-    t.out("", [("builder on arch linux · ", "dim"), ("i do whatever the problem calls for", "out")], "")
-    t.idle(1600)
+    t.out("alvarado")
+    t.type("cat alva.txt")
+    t.out("", *card(), "", ms=60)
+    t.snap(2200)
 
-    t.type("fastfetch")
-    t.out("", *fetch_lines(), "", ms=55)
-    t.idle(2600)
+    clone(t)
+    t.snap(1200)
     t.clear()
 
-    t.type("ls ~/projects --featured")
-    t.out(*projects(), "", ms=70)
-    t.idle(2600)
-
-    t.type("cat stack.txt")
-    t.out(
-        [("web     ", "dim"), ("react · vite · tailwind · supabase · socket.io", "out")],
-        [("native  ", "dim"), ("rust · flutter", "out")],
-        [("daily   ", "dim"), ("arch · hyprland · kitty · git", "out")],
-        "",
-        ms=70,
-    )
-    t.idle(2600)
-    t.clear()
-
-    t.type('echo "thanks for visiting"')
-    t.out("thanks for visiting", "")
-    t.idle(600)
-    t.type(f"open {PROFILE_URL}")
-    t.out([("→ ", "dim"), (PROFILE_URL, "bold")], "")
-    t.idle(5200)
+    t.type("ls ~/projects")
+    t.out(*projects(), ms=80)
+    t.type("cat ~/projects/README")
+    t.out(*readme(), ms=70)
+    t.prompt()
+    t.snap(5000)
 
 
-TRAFFIC = [(255, 95, 87), (254, 188, 46), (40, 200, 64)]
-BG_COLORS = 216
+# ---------------------------------------------------------------- gif output
+
+BG_COLORS = 200
 
 
 def quantize_background(bg):
-    """Dither the wallpaper once into BG_COLORS colors, then append a grey ramp for
-    antialiased text plus the chrome colors. Frames are mapped to this palette without
-    dithering, so untouched background pixels come out identical in every frame."""
+    """Dither the wallpaper once, then add ramps from the ground up to each text colour,
+    so antialiased text lands on real entries and the background stays still between frames."""
     q = bg.quantize(colors=BG_COLORS, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
     pal = q.getpalette()[: BG_COLORS * 3]
-    extra = [(v, v, v) for v in range(4, 256, 8)] + TRAFFIC  # 32 + 3
-    for c in extra:
-        pal += list(c)
+    for c in COLORS.values():
+        for k in range(1, 11):
+            pal += [round(g + (v - g) * k / 10) for g, v in zip(GROUND, c)]
     pal += [0, 0, 0] * (255 - len(pal) // 3) + [255, 0, 255]  # index 255 = transparent corners
     pal_img = Image.new("P", (1, 1))
     pal_img.putpalette(pal)
@@ -293,12 +250,12 @@ def quantize_background(bg):
 
 
 def save_gif(frames, pal_img, out):
-    mask = corner_mask()
+    mask = Image.eval(corner_mask(), lambda v: 255 - v)
     out_frames, durations = [], []
     for img, ms in frames:
         p = img.quantize(palette=pal_img, dither=Image.Dither.NONE)
-        p.paste(255, mask=Image.eval(mask, lambda v: 255 - v))
-        if out_frames and ms and p.tobytes() == out_frames[-1].tobytes():
+        p.paste(255, mask=mask)
+        if out_frames and p.tobytes() == out_frames[-1].tobytes():
             durations[-1] += ms
             continue
         out_frames.append(p)
@@ -315,10 +272,10 @@ def save_gif(frames, pal_img, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("background", nargs="?", default=HERE / "bg.jpg")
-    ap.add_argument("-o", "--out", default=HERE / "terminal.gif")
+    ap.add_argument("-o", "--out", default=HERE / "terminaal.gif")
     args = ap.parse_args()
     bg, pal_img = quantize_background(build_background(args.background))
-    draw_chrome(bg)
+    draw_border(bg)
     t = Term(bg)
     script(t)
     save_gif(t.frames, pal_img, args.out)
