@@ -6,7 +6,7 @@ Needs pillow and pyfiglet, plus the Tacit Mono and JetBrainsMono Nerd fonts.
 Edit script() near the bottom to change what gets typed.
 
 Everything copies Tacit's defaults: foot with Tacit Mono, pad 25, a thin beam cursor
-that does not blink, the see-through #171B1E ground with blur, and Tacit's Starship
+that does not blink, the see-through #1A1A1D ground with blur, and Tacit's Starship
 prompt (folder, then a bold `>` in colour 2; old prompts shrink to just `>`).
 """
 import argparse
@@ -27,13 +27,13 @@ FONT_SIZE = 15
 LINE_H = 21
 
 # the wallpaper colours matugen gives foot (~/.local/state/quickshell/.../terminal)
-GROUND = (23, 27, 30)        # #171B1E
+GROUND = (26, 26, 29)        # #1A1A1D
 GROUND_ALPHA = 0.92
 COLORS = {
-    "fg": (205, 219, 210),     # #CDDBD2
-    "dim": (122, 133, 128),
-    "teal": (98, 224, 199),    # colour 2, #62E0C7
-    "blue": (120, 179, 195),   # colour 4, #78B3C3
+    "fg": (232, 211, 222),     # #E8D3DE
+    "dim": (140, 128, 136),
+    "teal": (100, 221, 232),   # colour 2, #64DDE8
+    "blue": (133, 176, 209),   # colour 4, #85B0D1
 }
 BOLD = {"teal", "blue"}
 PROFILE_URL = "github.com/Juan-Miguel-alvarado"
@@ -58,7 +58,7 @@ def build_background(path):
 
 def draw_border(win):
     """Hyprland's hairline around the window."""
-    ImageDraw.Draw(win).rounded_rectangle((0, 0, W - 1, H - 1), RADIUS, outline=(64, 72, 76))
+    ImageDraw.Draw(win).rounded_rectangle((0, 0, W - 1, H - 1), RADIUS, outline=(74, 66, 72))
     return win
 
 
