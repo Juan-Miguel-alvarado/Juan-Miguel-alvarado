@@ -1,8 +1,8 @@
-"""Renders terminal.gif: a fake terminal session typed over a wallpaper.
+"""Renders terminaal.gif: a fake terminal session typed over a wallpaper.
 
     python make_gif.py [background image] [-o out.gif]
 
-Needs pillow and pyfiglet. Edit SCRIPT at the bottom to change what gets typed.
+Needs pillow and pyfiglet. Edit script() near the bottom to change what gets typed.
 """
 import argparse
 import random
@@ -17,9 +17,9 @@ FONT = FONT_DIR / "JetBrainsMonoNerdFontMono-Regular.ttf"
 FONT_BOLD = FONT_DIR / "JetBrainsMonoNerdFontMono-Bold.ttf"
 
 W, H = 840, 540
-RADIUS = 12
-TITLE_H = 34
-PAD_X, PAD_Y = 20, 14
+RADIUS = 8
+TITLE_H = 0
+PAD_X, PAD_Y = 18, 16
 FONT_SIZE = 15
 LINE_H = 20
 
@@ -29,7 +29,10 @@ COLORS = {
     "dim": (140, 140, 140),
     "faint": (96, 96, 96),
     "bold": (255, 255, 255),
+    "green": (120, 214, 140),
 }
+# prompt green plus darker steps so antialiased edges stay green
+GREENS = [tuple(round(c * k) for c in COLORS["green"]) for k in (1, 0.7, 0.45, 0.25)]
 PROFILE_URL = "github.com/Juan-Miguel-alvarado"
 
 random.seed(7)
@@ -55,10 +58,9 @@ def build_background(path):
     px = shade.load()
     for x in range(W):
         t = x / (W - 1)
-        base = 205 - 185 * (t ** 1.3)
+        base = 228 - 30 * t
         for y in range(body_h):
-            v = base + max(0, 40 - y) * 1.5
-            px[x, y] = int(min(235, v))
+            px[x, y] = int(base)
     black = Image.new("RGB", (W, body_h), (6, 6, 8))
     wall = Image.composite(black, wall, shade)
 
@@ -68,20 +70,9 @@ def build_background(path):
 
 
 def draw_chrome(win):
-    """Title bar, traffic lights and border. Drawn after quantizing the wallpaper so
-    the small colored dots keep their exact palette entries."""
+    """Hyprland-style window: no title bar, just a thin border."""
     d = ImageDraw.Draw(win)
-    d.rectangle((0, 0, W, TITLE_H - 1), fill=(30, 30, 32))
-    d.line((0, TITLE_H - 1, W, TITLE_H - 1), fill=(48, 48, 50))
-    for i, c in enumerate(TRAFFIC):
-        cx, cy = 22 + i * 20, TITLE_H // 2
-        d.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=c)
-    font = ImageFont.truetype(str(FONT_BOLD), 12)
-    title = "alva@arch: ~"
-    tw = d.textlength(title, font=font)
-    d.text(((W - tw) / 2, TITLE_H / 2), title, font=font, fill=(150, 150, 152), anchor="lm")
-    # 1px inner border
-    d.rounded_rectangle((0, 0, W - 1, H - 1), RADIUS, outline=(58, 58, 60))
+    d.rounded_rectangle((0, 0, W - 1, H - 1), RADIUS, outline=(170, 170, 172), width=2)
     return win
 
 
@@ -116,10 +107,10 @@ class Term:
         self._scroll()
 
     def prompt(self):
-        self.write("alva", "bold")
-        self.write("@arch ", "dim")
-        self.write("~ ", "fg")
-        self.write("❯ ", "bold")
+        self.write("alvarado", "green")
+        self.write("@tacit ", "out")
+        self.write("~", "green")
+        self.write("> ", "fg")
 
     # -- rendering
     def render(self, cursor=True):
@@ -167,10 +158,19 @@ class Term:
             self.newline()
             self.snap(ms, cursor=False)
 
+    def set_last(self, spans, ms):
+        """Rewrite the line just above the cursor (for progress bars that update in place).
+        The caller must have just printed that line with out()."""
+        self.lines[-2] = list(spans)
+        self.snap(ms, cursor=False)
+
+    def wipe(self, ms=120):
+        self.lines = [[]]
+        self.snap(ms)
+
     def clear(self):
         self.type("clear")
-        self.lines = [[]]
-        self.snap(120)
+        self.wipe()
 
 
 # ---------------------------------------------------------------- content helpers
@@ -188,15 +188,15 @@ ARCH = [
 
 def fetch_lines():
     info = [
-        [("alva", "bold"), ("@", "dim"), ("arch", "bold")],
+        [("alvarado", "bold"), ("@", "dim"), ("tacit", "bold")],
         [("─" * 30, "faint")],
         [("os      ", "dim"), ("Arch Linux x86_64", "out")],
-        [("wm      ", "dim"), ("Hyprland (lua config)", "out")],
-        [("term    ", "dim"), ("kitty", "out")],
-        [("shell   ", "dim"), ("bash", "out")],
+        [("wm      ", "dim"), ("Hyprland", "out")],
+        [("term    ", "dim"), ("foot", "out")],
+        [("shell   ", "dim"), ("fish", "out")],
         [("theme   ", "dim"), ("monochrome · matugen", "out")],
         [("langs   ", "dim"), ("rust · typescript · python · dart", "out")],
-        [("", "out")],
+        [("kernel  ", "dim"), ("7.2.14-arch1-1", "out")],
         [("        ", "out")] + [("███", s) for s in ("bold", "fg", "out", "dim", "faint")],
     ]
     logo = ARCH + [" " * 16] * (len(info) - len(ARCH))
@@ -220,37 +220,60 @@ def projects():
 
 
 def banner():
-    art = pyfiglet.figlet_format("alva!", font="ansi_shadow").rstrip("\n").split("\n")
-    lines = []
-    for l in art:
-        if not l.strip():
-            continue
-        spans = []
-        for ch in l:
-            style = "bold" if ch == "█" else "faint"
-            if spans and spans[-1][1] == style:
-                spans[-1] = (spans[-1][0] + ch, style)
-            else:
-                spans.append((ch, style))
-        lines.append(spans)
-    return lines
+    art = pyfiglet.figlet_format("alva", font="small").rstrip("\n").split("\n")
+    return [[("  " + l, "bold")] for l in art if l.strip()]
 
 
 # ---------------------------------------------------------------- script
 
+LOAD = [
+    "~/.config/fish/config.fish",
+    "~/.config/hypr/hyprland.conf",
+    "~/projects/wisp",
+    "~/projects/why-cli",
+    "~/projects/footballbot",
+    "~/projects/chess-coach",
+    "~/projects/quizlive",
+]
+
+
+def bar(pct, width=28):
+    full = round(width * pct / 100)
+    return [("[", "dim"), ("#" * full, "bold"), ("-" * (width - full), "faint"),
+            ("]", "dim"), (f" {pct:>3}%", "out")]
+
+
+def boot(t):
+    """Fake startup: files get loaded one by one, then a progress bar fills up."""
+    t.out([("::", "bold"), (" loading profile...", "out")], ms=400)
+    for path in LOAD:
+        t.out([("  ", "out"), ("[ ", "dim"), ("OK", "green"), (" ] ", "dim"), (path, "out")],
+              ms=random.choice([90, 120, 160, 220]))
+    t.out("", bar(0), ms=150)
+    pct = 0
+    while pct < 100:
+        pct = min(100, pct + random.choice([4, 7, 9, 12, 15]))
+        t.set_last(bar(pct), random.choice([50, 70, 90, 140]))
+    t.out([("::", "bold"), (" ready", "out")], ms=700)
+    t.wipe(150)
+
+
 def script(t):
-    t.idle(1100)
+    t.idle(600)
+    boot(t)
+
     t.type("whoami")
+    t.out("alvarado", "", ms=90)
     t.out(*banner(), ms=60)
-    t.out("", [("builder on arch linux · ", "dim"), ("i do whatever the problem calls for", "out")], "")
-    t.idle(1600)
+    t.out("", [("  frontend dev on arch · ", "dim"), ("react · tailwind · rust", "out")], "")
+    t.idle(1800)
 
     t.type("fastfetch")
     t.out("", *fetch_lines(), "", ms=55)
     t.idle(2600)
     t.clear()
 
-    t.type("ls ~/projects --featured")
+    t.type("ls ~/projects")
     t.out(*projects(), "", ms=70)
     t.idle(2600)
 
@@ -258,32 +281,31 @@ def script(t):
     t.out(
         [("web     ", "dim"), ("react · vite · tailwind · supabase · socket.io", "out")],
         [("native  ", "dim"), ("rust · flutter", "out")],
-        [("daily   ", "dim"), ("arch · hyprland · kitty · git", "out")],
+        [("daily   ", "dim"), ("arch · hyprland · foot · fish · git", "out")],
         "",
         ms=70,
     )
     t.idle(2600)
     t.clear()
 
-    t.type('echo "thanks for visiting"')
-    t.out("thanks for visiting", "")
+    t.type('echo "gracias por pasar"')
+    t.out("gracias por pasar", "")
     t.idle(600)
-    t.type(f"open {PROFILE_URL}")
+    t.type(f"xdg-open https://{PROFILE_URL}")
     t.out([("→ ", "dim"), (PROFILE_URL, "bold")], "")
     t.idle(5200)
 
 
-TRAFFIC = [(255, 95, 87), (254, 188, 46), (40, 200, 64)]
 BG_COLORS = 216
 
 
 def quantize_background(bg):
     """Dither the wallpaper once into BG_COLORS colors, then append a grey ramp for
-    antialiased text plus the chrome colors. Frames are mapped to this palette without
+    antialiased text plus the prompt green. Frames are mapped to this palette without
     dithering, so untouched background pixels come out identical in every frame."""
     q = bg.quantize(colors=BG_COLORS, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
     pal = q.getpalette()[: BG_COLORS * 3]
-    extra = [(v, v, v) for v in range(4, 256, 8)] + TRAFFIC  # 32 + 3
+    extra = [(v, v, v) for v in range(4, 256, 8)] + GREENS  # 32 + 4
     for c in extra:
         pal += list(c)
     pal += [0, 0, 0] * (255 - len(pal) // 3) + [255, 0, 255]  # index 255 = transparent corners
@@ -315,7 +337,7 @@ def save_gif(frames, pal_img, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("background", nargs="?", default=HERE / "bg.jpg")
-    ap.add_argument("-o", "--out", default=HERE / "terminal.gif")
+    ap.add_argument("-o", "--out", default=HERE / "terminaal.gif")
     args = ap.parse_args()
     bg, pal_img = quantize_background(build_background(args.background))
     draw_chrome(bg)
