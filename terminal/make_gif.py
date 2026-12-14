@@ -194,13 +194,14 @@ def card():
 
 def projects():
     """eza's grid with folder icons (foot falls back to JetBrainsMono Nerd for them)."""
-    names = ["chess-analyzer", "chess-coach", "footballbot", "mono-favicons", "quizlive", "why-cli", "wisp"]
+    names = ["chess-analyzer", "chess-coach", "footballbot", "kodo", "mono-favicons", "quizlive", "why-cli", "wisp"]
     cells = [[(" ", "blue"), (f"{n:<17}", "blue")] for n in names]
     return [sum(cells[:4], []), sum(cells[4:], [])]
 
 
 def readme():
     rows = [
+        ("kodo", "QR menus + live table orders for restaurants"),
         ("wisp", "yazi-compatible file manager, 6-14x faster startup"),
         ("why-cli", "git blame that answers why, not just who"),
         ("footballbot", "discord bot: crest trivia, live scores"),
